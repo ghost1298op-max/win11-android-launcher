@@ -204,7 +204,7 @@ fun AppEntryPoint(onExitLauncher: () -> Unit) {
     if (!bootCompleted) {
         Win11BootScreen(onSkip = { bootCompleted = true })
     } else {
-        Win11LauncherRoot(onExitLauncher = onExitLauncher)
+        Win11DesktopV2(onExitLauncher = onExitLauncher)
     }
 }
 
