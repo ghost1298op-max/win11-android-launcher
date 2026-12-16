@@ -18,6 +18,7 @@ jobs:
         with:
           java-version: "17"
           distribution: "temurin"
+          cache: gradle
 
       - name: Configure Android SDK
         run: |
@@ -37,13 +38,14 @@ jobs:
           python-version: "3.11"
       - run: pip install pillow
 
-      - name: Prepare App Icon and Drawables from assets_src
+      - name: Prepare App Icon and optimized Drawables from assets_src
         run: |
           python3 - <<'EOF'
           import os, re
           from PIL import Image, ImageOps
 
           src_dir = "assets_src"
+          res_dir = "app/src/main/res"
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -52,6 +54,7 @@ jobs:
               "mipmap-xxxhdpi": 192,
           }
 
+          # ── أيقونة التطبيق ──
           icon_created = False
           if os.path.isdir(src_dir):
               for ext in ["webp", "png", "jpg", "jpeg"]:
@@ -59,7 +62,7 @@ jobs:
                   if os.path.exists(icon_path):
                       img = Image.open(icon_path).convert("RGBA")
                       for folder, sz in sizes.items():
-                          out_dir = os.path.join("app/src/main/res", folder)
+                          out_dir = os.path.join(res_dir, folder)
                           os.makedirs(out_dir, exist_ok=True)
                           ImageOps.fit(img, (sz, sz), method=Image.Resampling.LANCZOS).save(
                               os.path.join(out_dir, "ic_launcher.png")
@@ -70,13 +73,15 @@ jobs:
           if not icon_created:
               fallback = Image.new("RGBA", (192, 192), (0, 120, 212, 255))
               for folder, sz in sizes.items():
-                  out_dir = os.path.join("app/src/main/res", folder)
+                  out_dir = os.path.join(res_dir, folder)
                   os.makedirs(out_dir, exist_ok=True)
                   fallback.resize((sz, sz)).save(os.path.join(out_dir, "ic_launcher.png"))
 
-          drawable_dir = "app/src/main/res/drawable"
+          # ── باقي الصور: تصغير + webp + drawable-nodpi (أخف وأسرع ولا تتضخم في الذاكرة) ──
+          drawable_dir = os.path.join(res_dir, "drawable-nodpi")
           os.makedirs(drawable_dir, exist_ok=True)
           valid_exts = {".png", ".jpg", ".jpeg", ".webp"}
+          seen = set()
 
           if os.path.isdir(src_dir):
               for fname in sorted(os.listdir(src_dir)):
@@ -85,16 +90,28 @@ jobs:
                   stem, ext = os.path.splitext(fname)
                   if ext.lower() not in valid_exts:
                       continue
-                  clean_stem = re.sub(r"[^a-z0-9_]", "_", stem.lower())
-                  clean_stem = re.sub(r"_+", "_", clean_stem).strip("_")
-                  if not clean_stem:
+                  clean = re.sub(r"[^a-z0-9_]", "_", stem.lower())
+                  clean = re.sub(r"_+", "_", clean).strip("_")
+                  if not clean:
                       continue
-                  if clean_stem[0].isdigit():
-                      clean_stem = "img_" + clean_stem
-                  src_file = os.path.join(src_dir, fname)
-                  dst_file = os.path.join(drawable_dir, f"{clean_stem}{ext.lower()}")
-                  with open(src_file, "rb") as rf, open(dst_file, "wb") as wf:
-                      wf.write(rf.read())
+                  if clean[0].isdigit():
+                      clean = "img_" + clean
+                  if clean in seen:
+                      continue
+                  seen.add(clean)
+                  try:
+                      img = Image.open(os.path.join(src_dir, fname))
+                      is_wall = clean.startswith("wall_")
+                      img = img.convert("RGB" if is_wall else "RGBA")
+                      limit = 2048 if is_wall else 256
+                      img.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+                      img.save(
+                          os.path.join(drawable_dir, clean + ".webp"),
+                          "WEBP", quality=85 if is_wall else 90, method=6
+                      )
+                  except Exception as e:
+                      print("skip", fname, e)
+          print("drawables:", len(seen))
           EOF
 
       - name: Ensure Gradle Wrapper exists
@@ -113,8 +130,25 @@ jobs:
             exit 1
           }
 
+      - name: Build Release APK (fast and small)
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --console=plain 2>&1 | tee build-release.log || {
+            echo "=== RELEASE ERRORS ==="
+            grep -E "e: |Execution failed for task|FAILURE:|Caused by:|R8" build-release.log | tail -n 35
+            exit 1
+          }
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: win11-launcher-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: win11-launcher-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: warn
