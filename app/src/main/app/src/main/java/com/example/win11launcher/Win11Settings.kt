@@ -175,6 +175,9 @@ private fun SSystem(env: W11Env) {
         SRow("🖥", "إبقاء الشاشة مفتوحة", "يمنع انطفاء الشاشة أثناء استخدام اللانشر") {
             W11Switch(p.keepOn.v) { p.keepOn.v = it }
         }
+        SRow("🛡", "الوضع الآمن", "يعطّل الخلفية والحركات إذا كان الجهاز بطيئاً أو يتوقف التطبيق") {
+            W11Switch(p.safeMode.v) { p.safeMode.v = it }
+        }
     }
     W11Card {
         SH("الصوت")
@@ -318,6 +321,15 @@ private fun SPersonal(env: W11Env) {
 private fun SApps(env: W11Env) {
     val p = env.p
     STitle("التطبيقات", "غيّر الاسم، وثبّت على الشريط أو ابدأ أو سطح المكتب")
+    W11Card {
+        SRow("🗔", "فتح تطبيقات الهاتف في نافذة عائمة", "يعمل على الأجهزة التي تدعم النوافذ الحرة، وإلا يُفتح التطبيق بملء الشاشة") {
+            W11Switch(p.appWindows.v) { p.appWindows.v = it }
+        }
+        Text(
+            "لتفعيلها: إعدادات الهاتف ← خيارات المطوّر ← فعّل (النوافذ الحرة Freeform) و(فرض تغيير حجم الأنشطة) ثم أعد تشغيل الهاتف.",
+            color = W11.Sub, fontSize = 10.sp
+        )
+    }
     @Composable
     fun item(key: String, label: String, icon: @Composable () -> Unit, open: () -> Unit) {
         W11Card {
@@ -445,6 +457,6 @@ private fun SAbout(env: W11Env) {
         W11Kv("الجهاز", "${Build.MANUFACTURER} ${Build.MODEL}")
         W11Kv("إصدار أندرويد", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         W11Kv("الذاكرة", "${w11FmtSize(mem.second)} متاح من ${w11FmtSize(mem.first)}")
-        W11Kv("اللانشر", "Win11 Launcher 3.0")
+        W11Kv("اللانشر", "Win11 Launcher 3.1")
     }
 }

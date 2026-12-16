@@ -333,6 +333,7 @@ private fun DrawScope.drawPStroke(s: PStroke) {
 @Composable
 internal fun W11Paint() {
     val density = LocalDensity.current
+    val appCtx = LocalContext.current
     val strokes = remember { mutableStateListOf<PStroke>() }
     val redo = remember { mutableStateListOf<PStroke>() }
     val cur = remember { mutableStateListOf<Offset>() }
@@ -367,7 +368,10 @@ internal fun W11Paint() {
         val name = "Paint_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".png"
         val ok = runCatching {
             dir.mkdirs()
-            FileOutputStream(File(dir, name)).use { img.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val outFile = File(dir, name)
+            val r = FileOutputStream(outFile).use { img.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (r) android.media.MediaScannerConnection.scanFile(appCtx, arrayOf(outFile.absolutePath), null, null)
+            r
         }.getOrDefault(false)
         msg = if (ok) "تم الحفظ: Pictures/$name" else "تعذر الحفظ (امنح صلاحية الملفات)"
     }

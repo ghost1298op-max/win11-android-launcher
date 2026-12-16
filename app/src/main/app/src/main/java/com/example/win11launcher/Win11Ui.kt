@@ -136,7 +136,28 @@ private fun Root(p: W11Prefs, onExit: () -> Unit) {
             delay(2500L)
         }
     }
-    LaunchedEffect(Unit) { env.apps = withContext(Dispatchers.IO) { w11LoadApps(context) } }
+    var appsTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(appsTick) { env.apps = withContext(Dispatchers.IO) { w11LoadApps(context) } }
+    DisposableEffect(context) {
+        val rc = object : BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { appsTick++ } }
+        runCatching {
+            val f = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addDataScheme("package")
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(rc, f, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION") context.registerReceiver(rc, f)
+            }
+        }
+        onDispose { runCatching { context.unregisterReceiver(rc) } }
+    }
+    LaunchedEffect(W11Home.tick) {
+        if (W11Home.tick > 0) { panel = Panel.NONE; ctx = null; taskView = false }
+    }
     LaunchedEffect(p.h24.v) {
         while (true) {
             val loc = Locale.getDefault()
@@ -181,6 +202,10 @@ private fun Root(p: W11Prefs, onExit: () -> Unit) {
         id == "win_calc" -> 0.30f to 0.94f
         id == "win_cmd" -> 0.64f to 0.84f
         id == "win_tasks" -> 0.50f to 0.80f
+        id == "win_calendar" -> 0.56f to 0.94f
+        id == "win_photos" -> 0.80f to 0.94f
+        id == "win_player" -> 0.66f to 0.92f
+        id == "win_games" -> 0.60f to 0.94f
         kind == WindowKind.SETTINGS -> 0.76f to 0.94f
         kind == WindowKind.NOTEPAD -> 0.60f to 0.84f
         else -> 0.82f to 0.94f
@@ -210,7 +235,15 @@ private fun Root(p: W11Prefs, onExit: () -> Unit) {
         p.recent.front(key, 10)
         openWin(key.removePrefix("b:"), p.names.get(key, b.title), b.icon, b.kind, b.url)
     }
-    fun launchPkg(pkg: String) { p.recent.front(pkg, 10); panel = Panel.NONE; ctx = null; w11Launch(context, pkg) }
+    fun launchPkg(pkg: String) {
+        p.recent.front(pkg, 10); panel = Panel.NONE; ctx = null
+        val b = if (p.appWindows.v && area.width > 0) {
+            val aw = area.width
+            val ah = deskH.toInt()
+            android.graphics.Rect((aw * 0.10f).toInt(), (ah * 0.05f).toInt(), (aw * 0.90f).toInt(), (ah * 0.95f).toInt())
+        } else null
+        w11Launch(context, pkg, b)
+    }
     fun minimizeAll() { wins.forEach { it.minimized = true }; panel = Panel.NONE; ctx = null }
 
     fun snap(w: W11Win, code: Int) {
@@ -309,7 +342,9 @@ private fun Root(p: W11Prefs, onExit: () -> Unit) {
     }
 
     val gradient = Brush.linearGradient(listOf(Color(0xFF0B2A6B), Color(0xFF1E6FD9), Color(0xFF6FB7FF)))
-    val wall = remember(p.wallpaper.v, area.width > 0) { W11Img.get(context, p.wallpaper.v, maxOf(area.width, 900)) }
+    val wall = remember(p.wallpaper.v, area.width > 0, p.safeMode.v) {
+        if (p.safeMode.v || area.width == 0) null else W11Img.get(context, p.wallpaper.v, maxOf(area.width, 900))
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(gradient).onSizeChanged { area = it }) {
         if (wall != null) {
@@ -360,7 +395,7 @@ private fun Root(p: W11Prefs, onExit: () -> Unit) {
                     else Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).zIndex(90002f)
                 )
             }
-            val anim = p.animations.v
+            val anim = p.animations.v && !p.safeMode.v
             Pop(panel == Panel.START, anim, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).zIndex(90000f)) {
                 StartMenu(
                     entries = entries, pinned = W11_BUILTIN.mapNotNull { byKey[it.key] } + p.startPins.items.mapNotNull { byKey[it] },
@@ -515,7 +550,10 @@ private fun Taskbar(
                         .clickable(onClick = onTray).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    W11IconCompat("icon_network", "NET", Modifier.size(14.dp))
+                    W11IconCompat(
+                        when { env.status.wifi -> "icon_network"; env.status.cellular -> "icon_network_signal"; else -> "icon_network_off" },
+                        "NET", Modifier.size(14.dp)
+                    )
                     W11IconCompat(
                         when { env.volume <= 0f -> "icon_vol_mute"; env.volume < 0.26f -> "icon_vol_low"; env.volume < 0.67f -> "icon_vol_mid"; else -> "icon_vol_high" },
                         "VOL", Modifier.size(14.dp)

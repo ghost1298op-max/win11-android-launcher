@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.location.LocationManager
@@ -174,9 +176,11 @@ class W11Prefs(val sp: SharedPreferences) {
     val uiScale = SFloat(sp, "ui_scale", 1f)
     val textScale = SFloat(sp, "text_scale", 1f)
     val animations = SBool(sp, "anim", true)
-    val openMax = SBool(sp, "open_max", false)
+    val openMax = SBool(sp, "open_max", true)
     val keepOn = SBool(sp, "keep_on", true)
     val notifBadge = SBool(sp, "notif_badge", true)
+    val appWindows = SBool(sp, "app_windows", true)
+    val safeMode = SBool(sp, "safe_mode", false)
     val tbPins = SList(sp, "tb_pins2", "b:win_pc\u0001b:win_browser\u0001b:win_yt\u0001b:win_notes\u0001b:win_settings")
     val deskPins = SList(sp, "desk_pins2", "b:win_pc\u0001b:win_browser\u0001b:win_yt\u0001b:win_bin")
     val startPins = SList(sp, "start_pins2")
@@ -196,6 +200,10 @@ internal val W11_BUILTIN = listOf(
     W11Builtin("b:win_calc", "الآلة الحاسبة", "icon_calc", WindowKind.NOTEPAD),
     W11Builtin("b:win_cmd", "موجه الأوامر", "icon_cmd", WindowKind.NOTEPAD),
     W11Builtin("b:win_tasks", "إدارة المهام", "icon_info", WindowKind.NOTEPAD),
+    W11Builtin("b:win_calendar", "التقويم", "icon_calendar", WindowKind.NOTEPAD),
+    W11Builtin("b:win_photos", "الصور", "icon_photo", WindowKind.NOTEPAD),
+    W11Builtin("b:win_player", "مشغّل الوسائط", "icon_player", WindowKind.NOTEPAD),
+    W11Builtin("b:win_games", "الألعاب", "icon_games", WindowKind.NOTEPAD),
     W11Builtin("b:win_bin", "سلة المحذوفات", "icon_bin", WindowKind.THIS_PC, "recycle"),
     W11Builtin("b:win_settings", "الإعدادات", "icon_settings", WindowKind.SETTINGS)
 )
@@ -290,11 +298,17 @@ internal fun w11OpenPanel(context: Context, action: String) {
         .onFailure { w11OpenSystem(context, Settings.ACTION_WIFI_SETTINGS) }
 }
 
-internal fun w11Launch(context: Context, pkg: String) {
+internal fun w11Launch(context: Context, pkg: String, bounds: android.graphics.Rect? = null) {
     runCatching {
         val i = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(i)
+        if (bounds != null && Build.VERSION.SDK_INT >= 24) {
+            // نافذة عائمة: تعمل فقط إذا كان الجهاز يدعم النوافذ الحرة (Freeform)، وإلا يُفتح التطبيق عادياً
+            val o = android.app.ActivityOptions.makeBasic().setLaunchBounds(bounds)
+            context.startActivity(i, o.toBundle())
+        } else {
+            context.startActivity(i)
+        }
     }
 }
 
@@ -369,29 +383,40 @@ internal fun w11FmtSize(b: Long): String = when {
     else -> String.format(Locale.US, "%.2f GB", b / 1073741824.0)
 }
 
-// ═════════════ كاش الأيقونات (يمنع البطء) ═════════════
+// ═════════════ كاش الصور (حدود آمنة للذاكرة) ═════════════
 internal object W11Img {
-    private val cache = LruCache<String, ImageBitmap>(64)
-    private val apps = LruCache<String, ImageBitmap>(500)
+    // الكاش محدود بالحجم (بالبايت) وليس بعدد الصور
+    private val cache = object : LruCache<String, ImageBitmap>(40 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+    private val apps = LruCache<String, ImageBitmap>(300)
 
     fun get(context: Context, name: String, maxSide: Int): ImageBitmap? {
-        val key = "$name@$maxSide"
+        val wall = name.startsWith("wall_")
+        val limit = if (wall) maxSide.coerceIn(480, 2048) else maxSide.coerceIn(32, 384)
+        val key = "$name@$limit"
         cache.get(key)?.let { return it }
         val res = context.resources
         val id = res.getIdentifier(name, "drawable", context.packageName)
         if (id == 0) return null
-        val bmp = runCatching {
-            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeResource(res, id, o)
-            var s = 1
-            while (o.outWidth / (s * 2) >= maxSide && o.outHeight / (s * 2) >= maxSide) s *= 2
-            val o2 = BitmapFactory.Options().apply { inSampleSize = s }
-            BitmapFactory.decodeResource(res, id, o2)?.asImageBitmap()
-        }.getOrNull() ?: runCatching {
-            ContextCompat.getDrawable(context, id)?.toBitmap(maxSide, maxSide)?.asImageBitmap()
-        }.getOrNull()
+        val bmp = runCatching { decode(res, id, limit) }.getOrNull()
         if (bmp != null) cache.put(key, bmp)
         return bmp
+    }
+
+    // inScaled=false: بدون تكبير حسب كثافة الشاشة (هذا كان يسبب استهلاك رام ضخم وانهيار)
+    private fun decode(res: Resources, id: Int, limit: Int): ImageBitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true; inScaled = false }
+        BitmapFactory.decodeResource(res, id, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null
+        var s = 1
+        while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= limit) s *= 2
+        val o2 = BitmapFactory.Options().apply {
+            inSampleSize = s
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeResource(res, id, o2)?.asImageBitmap()
     }
 
     fun app(key: String, d: Drawable?): ImageBitmap? {

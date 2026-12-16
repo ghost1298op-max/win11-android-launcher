@@ -107,6 +107,8 @@ internal fun W11Window(
     val density = LocalDensity.current
     val focusS by rememberUpdatedState(onFocus)
     val focusedS by rememberUpdatedState(focused)
+    val snapS by rememberUpdatedState(onSnap)
+    val areaWS by rememberUpdatedState(areaW)
     var showSnap by remember { mutableStateOf(false) }
     val minW = with(density) { 260.dp.toPx() }
     val minH = with(density) { 170.dp.toPx() }
@@ -169,7 +171,28 @@ internal fun W11Window(
                             modifier = Modifier.fillMaxWidth().height(32.dp)
                                 .background(if (focused) Color(0xFF2B2B2B) else W11.WinBg)
                                 .pointerInput(Unit) {
-                                    detectDragGestures(onDragStart = { focusS() }) { ch, d -> ch.consume(); moveBy(d.x, d.y) }
+                                    var px = 0f
+                                    var py = 0f
+                                    detectDragGestures(
+                                        onDragStart = { focusS() },
+                                        onDragEnd = {
+                                            // سحب النافذة لحافة الشاشة: أعلى = تكبير، يسار/يمين = نصف الشاشة (مثل ويندوز)
+                                            if (!win.maximized) {
+                                                if (win.offset.y + py <= 6f) {
+                                                    win.maximized = true
+                                                } else if (win.offset.x + px <= 8f) {
+                                                    snapS(0)
+                                                } else if (win.offset.x + px >= areaWS - 8f) {
+                                                    snapS(1)
+                                                }
+                                            }
+                                        }
+                                    ) { ch, d ->
+                                        ch.consume()
+                                        px = ch.position.x
+                                        py = ch.position.y
+                                        moveBy(d.x, d.y)
+                                    }
                                 }
                                 .pointerInput(Unit) { detectTapGestures(onDoubleTap = { win.maximized = !win.maximized }) },
                             verticalAlignment = Alignment.CenterVertically
@@ -193,6 +216,10 @@ internal fun W11Window(
                                     "win_calc" -> W11Calc()
                                     "win_cmd" -> W11Terminal(onExit = onClose)
                                     "win_tasks" -> W11TaskMgr(env)
+                                    "win_calendar" -> W11CalendarApp()
+                                    "win_photos" -> W11Photos()
+                                    "win_player" -> W11Player()
+                                    "win_games" -> W11Snake()
                                     else -> W11Notepad()
                                 }
                             }
@@ -297,6 +324,8 @@ private fun W11Browser(startUrl: String) {
             it.reload()
         }
     }
+
+    DisposableEffect(Unit) { onDispose { runCatching { web?.destroy() } } }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
