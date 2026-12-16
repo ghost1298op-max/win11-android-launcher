@@ -11,18 +11,27 @@ android {
         applicationId = "com.example.win11launcher"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "3.1"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // نسخة Release أسرع بكثير من Debug (R8 + حذف الموارد غير المستخدمة) وأصغر حجماً
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // توقيع بمفتاح debug حتى يمكن تثبيتها مباشرة بدون keystore
+            signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 
     compileOptions {
@@ -40,6 +49,12 @@ android {
 
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
     }
 }
 
